@@ -17,7 +17,7 @@ import com.pubgcolorbot.detect.DetectService
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var b: ActivityMainBinding
+    private var b: ActivityMainBinding? = null
 
     private val mpLaunch = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -25,60 +25,61 @@ class MainActivity : AppCompatActivity() {
         if (r.resultCode == RESULT_OK && r.data != null)
             startService(r.resultCode, r.data!!)
         else
-            Toast.makeText(this, "Screen capture denied", Toast.LENGTH_SHORT).show()
+            showToast("Screen capture denied")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
-            b = ActivityMainBinding.inflate(layoutInflater)
-            setContentView(b.root)
+            val binding = ActivityMainBinding.inflate(layoutInflater)
+            setContentView(binding.root)
+            b = binding
 
-            // Safe init — never crash from Shizuku
-            try { ShizukuManager.init(this) } catch (_: Exception) {}
+            // Safe Shizuku init
+            try { ShizukuManager.init(this) } catch (e: Exception) { Log.e("CA", "Shizuku init: ${e.message}") }
 
-            b.startBtn.setOnClickListener {
+            binding.startBtn.setOnClickListener {
                 if (!canOverlay()) { requestOverlay(); return@setOnClickListener }
                 if (!ShizukuManager.isRunning()) {
-                    Toast.makeText(this, "Please start Shizuku first!", Toast.LENGTH_LONG).show()
+                    showToast("Please start Shizuku first!")
                     return@setOnClickListener
                 }
                 if (!ShizukuManager.isPermissionGranted()) {
                     ShizukuManager.requestPermission()
-                    Toast.makeText(this, "Grant Shizuku permission, then tap Start again", Toast.LENGTH_LONG).show()
+                    showToast("Grant Shizuku permission, then tap Start again")
                     return@setOnClickListener
                 }
                 val mp = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 mpLaunch.launch(mp.createScreenCaptureIntent())
             }
 
-            b.stopBtn.setOnClickListener {
+            binding.stopBtn.setOnClickListener {
                 stopService(Intent(this, DetectService::class.java))
                 try { ShizukuManager.unbind() } catch (_: Exception) {}
-                Toast.makeText(this, "Stopped", Toast.LENGTH_SHORT).show()
+                showToast("Stopped")
             }
 
-            b.shizukuBtn.setOnClickListener {
+            binding.shizukuBtn.setOnClickListener {
                 if (!ShizukuManager.isRunning()) {
-                    Toast.makeText(this, "Open Shizuku app and start it", Toast.LENGTH_LONG).show()
+                    showToast("Open Shizuku app and start it")
                     try {
                         startActivity(packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api"))
                     } catch (_: Exception) {
-                        Toast.makeText(this, "Shizuku not installed!", Toast.LENGTH_LONG).show()
+                        showToast("Shizuku not installed!")
                     }
                 } else if (!ShizukuManager.isPermissionGranted()) {
                     ShizukuManager.requestPermission()
                 } else {
                     ShizukuManager.bind()
-                    Toast.makeText(this, "Shizuku ready!", Toast.LENGTH_SHORT).show()
+                    showToast("Shizuku ready!")
                 }
                 refresh()
             }
 
             refresh()
         } catch (e: Exception) {
-            Log.e("CA", "onCreate crash: ${e.message}")
-            Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+            Log.e("CA", "onCreate: ${e.message}", e)
+            showToast("Startup error: ${e.message}")
         }
     }
 
@@ -100,19 +101,24 @@ class MainActivity : AppCompatActivity() {
             action = "START"; putExtra("code", code); putExtra("data", data)
         }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-        Toast.makeText(this, "Detection started", Toast.LENGTH_SHORT).show()
+        showToast("Detection started")
     }
 
     private fun refresh() {
         try {
+            val binding = b ?: return
             val ok = ShizukuManager.isRunning() && ShizukuManager.isPermissionGranted()
-            b.shizukuStatus.text = when {
-                !ShizukuManager.isRunning() -> "❌ Shizuku: Not running"
-                !ShizukuManager.isPermissionGranted() -> "⏳ Shizuku: Grant permission"
-                ShizukuManager.isAvailable() -> "✅ Shizuku: Ready + Connected"
-                else -> "✅ Shizuku: Authorized (connecting...)"
+            binding.shizukuStatus.text = when {
+                !ShizukuManager.isRunning() -> "Shizuku: Not running"
+                !ShizukuManager.isPermissionGranted() -> "Shizuku: Grant permission"
+                ShizukuManager.isAvailable() -> "Shizuku: Ready + Connected"
+                else -> "Shizuku: Authorized (connecting...)"
             }
-            b.shizukuBtn.text = if (ok) "🔄 Reconnect Shizuku" else "🔑 Setup Shizuku"
+            binding.shizukuBtn.text = if (ok) "Reconnect Shizuku" else "Setup Shizuku"
         } catch (_: Exception) {}
+    }
+
+    private fun showToast(msg: String) {
+        try { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() } catch (_: Exception) {}
     }
 }
