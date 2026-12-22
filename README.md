@@ -45,6 +45,12 @@ The app walks you through all three on first launch.
 
 ---
 
+## Download
+
+[⬇️ Download Latest APK (v1.0.0)](https://github.com/helios5455-cmd/PubgMobileColorbot/releases/download/v1.0.0/PUBG-Color-Assist-v1.0.apk)
+
+---
+
 ## Building
 
 ```bash
