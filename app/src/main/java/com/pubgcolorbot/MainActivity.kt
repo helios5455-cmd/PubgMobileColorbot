@@ -195,8 +195,8 @@ class MainActivity : AppCompatActivity() {
         // Start the capture service with projection data
         val intent = Intent(this, CaptureService::class.java).apply {
             action = CaptureService.ACTION_START
-            putExtra(CaptureService.EXTRA_PROJECTION_CODE, code)
-            putExtra(CaptureService.EXTRA_PROJECTION_DATA, data)
+            putExtra(CaptureService.EXTRA_CODE, code)
+            putExtra(CaptureService.EXTRA_DATA, data)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

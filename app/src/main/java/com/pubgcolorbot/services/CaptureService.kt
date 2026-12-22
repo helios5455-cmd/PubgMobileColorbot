@@ -15,7 +15,6 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
-import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -23,12 +22,9 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
-import com.pubgcolorbot.R
 import com.pubgcolorbot.detection.ColorDetector
 import com.pubgcolorbot.SettingsManager
 import com.pubgcolorbot.TouchHelper
-import java.io.File
-import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import kotlin.math.sqrt
 
@@ -38,230 +34,217 @@ class CaptureService : Service() {
     private lateinit var colorDetector: ColorDetector
     private var touchHelper: TouchHelper? = null
 
-    private var mediaProjection: MediaProjection? = null
-    private var virtualDisplay: VirtualDisplay? = null
-    private var imageReader: ImageReader? = null
-    private var captureHandler: Handler? = null
-    private var captureThread: HandlerThread? = null
+    private var mp: MediaProjection? = null
+    private var vd: VirtualDisplay? = null
+    private var ir: ImageReader? = null
+    private var capHandler: Handler? = null
+    private var capThread: HandlerThread? = null
 
-    private var isRunning = false
-    private var screenWidth = 0
-    private var screenHeight = 0
-    private var densityDpi = 0
-    private var frameCount = 0
-    private var lastLogTime = 0L
-    private var hitCount = 0
+    private var running = false
+    private var sw = 0
+    private var sh = 0
+    private var dpi = 0
+    private var frames = 0
+    private var hits = 0
+    private var lastLog = 0L
 
     override fun onCreate() {
         super.onCreate()
-        settings = SettingsManager(this)
-        colorDetector = ColorDetector(settings)
         try {
-            touchHelper = TouchHelper.getInstance()
-            log("TouchHelper connected OK")
+            settings = SettingsManager(this)
+            colorDetector = ColorDetector(settings)
         } catch (e: Exception) {
-            log("TouchHelper NOT connected: ${e.message}")
+            Log.e("CA", "onCreate fail: ${e.message}")
         }
+        try { touchHelper = TouchHelper.getInstance(); Log.d("CA", "TouchHelper OK") } catch (e: Exception) { Log.e("CA", "TouchHelper: ${e.message}") }
     }
 
-    private fun log(msg: String) = Log.d("ColorAssist", msg)
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_START -> {
-                val code = intent.getIntExtra(EXTRA_PROJECTION_CODE, -1)
-                val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-                    intent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
-                else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
-                log("START: code=$code hasData=${data != null}")
-                if (code != -1 && data != null) startCapture(code, data)
-                else log("FAIL: no projection data!")
+        try {
+            when (intent?.action) {
+                ACTION_START -> {
+                    val code = intent.getIntExtra(EXTRA_CODE, -1)
+                    val data = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+                    else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_DATA)
+                    Log.d("CA", "START code=$code hasData=${data != null}")
+                    if (code != -1 && data != null) go(code, data) else Log.e("CA", "NO DATA!")
+                }
+                ACTION_STOP -> { Log.d("CA", "STOP"); stop(); stopSelf() }
+            ACTION_TOGGLE -> { if (running) { Log.d("CA", "TOGGLE->STOP"); stop(); stopSelf() } }
             }
-            ACTION_STOP -> { log("STOP"); stopCapture(); stopSelf() }
-            ACTION_TOGGLE -> { if (isRunning) { stopCapture(); stopSelf() } }
-        }
+        } catch (e: Exception) { Log.e("CA", "startCommand: ${e.message}") }
         return START_STICKY
     }
 
-    private fun startCapture(code: Int, data: Intent) {
-        if (isRunning) return
-        log("=== CAPTURE START ===")
+    private fun go(code: Int, data: Intent) {
+        if (running) return
+        Log.d("CA", "=== GO ===")
 
-        val notification = createNotification("Starting...")
-        startForeground(NOTIFICATION_ID, notification)
+        try {
+            startForeground(NOTI_ID, note("Starting..."))
 
-        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
-        screenWidth = metrics.widthPixels
-        screenHeight = metrics.heightPixels
-        densityDpi = metrics.densityDpi
-        log("Screen: ${screenWidth}x${screenHeight} dpi=$densityDpi")
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(dm)
+            sw = dm.widthPixels; sh = dm.heightPixels; dpi = dm.densityDpi
+            Log.d("CA", "Screen: ${sw}x${sh}")
 
-        val mpManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        mediaProjection = mpManager.getMediaProjection(code, data)
-        log("MediaProjection: ${mediaProjection != null}")
+            mp = (getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).getMediaProjection(code, data)
+            Log.d("CA", "MP: ${mp != null}")
 
-        imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
-        log("ImageReader created")
+            ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 2)
+            Log.d("CA", "IR created")
 
-        captureThread = HandlerThread("CapThread").apply { start() }
-        captureHandler = Handler(captureThread!!.looper)
+            capThread = HandlerThread("Cap").apply { start() }
+            capHandler = Handler(capThread!!.looper)
 
-        virtualDisplay = mediaProjection?.createVirtualDisplay(
-            "ColorDetection", screenWidth, screenHeight, densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader?.surface, null, captureHandler
-        )
-        log("VirtualDisplay: ${virtualDisplay != null}")
+            vd = mp?.createVirtualDisplay("CD", sw, sh, dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir?.surface, null, capHandler)
+            Log.d("CA", "VD: ${vd != null}")
 
-        isRunning = true
+            running = true
 
-        imageReader?.setOnImageAvailableListener({ reader ->
-            if (!isRunning) return@setOnImageAvailableListener
-            val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-            frameCount++
-            processImage(img)
-        }, captureHandler)
+            ir?.setOnImageAvailableListener({ reader ->
+                if (!running) return@setOnImageAvailableListener
+                try {
+                    val img = reader.acquireLatestImage()
+                    if (img != null) { frames++; onFrame(img) }
+                    else if (frames == 0) Log.w("CA", "No img yet")
+                } catch (e: Exception) { Log.e("CA", "cb: ${e.message}") }
+            }, capHandler)
 
-        log("Capture running - waiting for frames...")
+            Log.d("CA", "Running!")
+        } catch (e: Exception) {
+            Log.e("CA", "go() crash: ${e.message}")
+            Log.e("CA", Log.getStackTraceString(e))
+        }
     }
 
-    private fun processImage(image: Image) {
+    private fun onFrame(img: Image) {
+        var bmp: Bitmap? = null
         try {
-            val planes = image.planes
-            val buf: ByteBuffer = planes[0].buffer
-            val pxStride = planes[0].pixelStride
-            val rowStride = planes[0].rowStride
-            val w = image.width
-            val h = image.height
+            val planes = img.planes
+            val buf = planes[0].buffer
+            val ps = planes[0].pixelStride
+            val rs = planes[0].rowStride
+            val iw = img.width
+            val ih = img.height
 
-            val rowPad = rowStride - pxStride * w
-            val bmpW = w + rowPad / pxStride
-
-            val bmp = Bitmap.createBitmap(bmpW, h, Bitmap.Config.ARGB_8888)
+            // SAFE bitmap creation
+            bmp = Bitmap.createBitmap(iw, ih, Bitmap.Config.ARGB_8888)
             buf.position(0)
             bmp.copyPixelsFromBuffer(buf)
 
-            val actual = if (bmpW != w) Bitmap.createBitmap(bmp, 0, 0, w, h).also { bmp.recycle() } else bmp
-
-            // Throttle logging
+            // Log periodically
             val now = System.currentTimeMillis()
-            if (now - lastLogTime > 2000) {
-                lastLogTime = now
-                updateNotification("Running: ${frameCount}fps | Hits: $hitCount")
-                log("Frame $frameCount | ${w}x${h}")
+            if (now - lastLog > 2000) {
+                lastLog = now
+                updateNote("${frames}fps hits=$hits")
+                Log.d("CA", "Frame $frames: ${iw}x${ih} touchHelper=${touchHelper != null}")
             }
 
-            // Scan region centered on screen
-            val scanW = settings.scanWidth.coerceAtMost(w)
-            val scanH = settings.scanHeight.coerceAtMost(h)
-            val left = (w - scanW) / 2
-            val top = (h - scanH) / 2
+            // Scan region (centered)
+            val scanW = settings.scanWidth.coerceAtMost(iw)
+            val scanH = settings.scanHeight.coerceAtMost(ih)
+            val left = (iw - scanW) / 2
+            val top = (ih - scanH) / 2
 
-            val scanBmp = Bitmap.createBitmap(actual, left, top, scanW, scanH)
+            val scanBmp = Bitmap.createBitmap(bmp, left, top, scanW, scanH)
             val result = colorDetector.findTarget(scanBmp)
             scanBmp.recycle()
 
             if (result != null) {
-                hitCount++
+                hits++
                 val tx = left + result.x
                 val ty = top + result.y + settings.aimOffsetY
-                val cx = settings.crosshairX
-                val cy = settings.crosshairY
 
-                if (now - lastLogTime > 2000) {
-                    log("HIT #$hitCount: ${result.pixelCount}px at screen($tx,$ty) crosshair($cx,$cy)")
+                if (now - lastLog > 2000) {
+                    Log.d("CA", "HIT #$hits: ${result.pixelCount}px at ($tx,$ty)")
                 }
 
-                // DRAG: if enemy is detected and we have a crosshair position
-                if (settings.dragToCrosshair && cx > 0 && cy > 0 && touchHelper != null) {
-                    val dx = tx - cx
-                    val dy = ty - cy
+                // DRAG
+                if (settings.dragToCrosshair && settings.crosshairX > 0 && settings.crosshairY > 0) {
+                    val dx = tx - settings.crosshairX
+                    val dy = ty - settings.crosshairY
                     val dist = sqrt((dx * dx + dy * dy).toDouble())
 
                     if (dist > 15.0) {
                         val factor = (1f - settings.aimSmoothing).coerceIn(0.15f, 0.9f)
-                        val swipeX = (dx * factor).toInt()
-                        val swipeY = (dy * factor).toInt()
-
-                        // RIGHT side of screen = PUBG camera control
-                        val sx = (screenWidth * 0.78).toInt()
-                        val sy = screenHeight / 2
-                        val ex = sx + swipeX
-                        val ey = sy + swipeY
-
-                        // Duration proportional to distance
+                        val sx = (sw * 0.78).toInt()
+                        val sy = sh / 2
+                        val ex = sx + (dx * factor).toInt()
+                        val ey = sy + (dy * factor).toInt()
                         val dur = (dist * 0.6).toLong().coerceIn(60L, 250L)
 
-                        log("SWIPE: ($sx,$sy) -> ($ex,$ey) dur=${dur}ms dist=${dist.toInt()}")
-                        touchHelper?.performSwipe(sx, sy, ex, ey, dur)
+                        Log.d("CA", "SWIPE: ($sx,$sy)->($ex,$ey) d=${dur}ms")
 
-                        if (settings.autoFireEnabled) {
-                            Thread.sleep(30)
-                            touchHelper?.performTap(sx, sy)
+                        try {
+                            touchHelper?.performSwipe(sx, sy, ex, ey, dur)
+                            if (settings.autoFireEnabled) {
+                                Thread.sleep(30)
+                                touchHelper?.performTap(sx, sy)
+                            }
+                        } catch (e: Exception) {
+                            Log.e("CA", "Gesture fail: ${e.message}")
                         }
                     }
                 }
             }
-
-            actual.recycle()
 
             // Throttle
             val speed = settings.detectionSpeedMs
             if (speed > 16) Thread.sleep(speed - 16)
 
         } catch (e: Exception) {
-            if (frameCount % 60 == 0) log("ERR: ${e.message?.take(100)}")
+            Log.e("CA", "Frame err: ${e.message}")
         } finally {
-            image.close()
+            bmp?.recycle()
+            img.close()
         }
     }
 
-    private fun updateNotification(text: String) {
-        try {
-            getSystemService(NotificationManager::class.java)
-                .notify(NOTIFICATION_ID, createNotification(text))
-        } catch (_: Exception) {}
+    private fun stop() {
+        Log.d("CA", "STOP: ${frames}fr ${hits}hit")
+        running = false
+        try { vd?.release() } catch (_: Exception) {}
+        try { ir?.close() } catch (_: Exception) {}
+        try { mp?.stop() } catch (_: Exception) {}
+        try { capThread?.quitSafely() } catch (_: Exception) {}
+        vd = null; ir = null; mp = null; capHandler = null; capThread = null
+        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
+        sendBroadcast(Intent(ACTION_STATUS).putExtra(EXTRA_RUNNING, false))
     }
 
-    private fun createNotification(text: String): Notification {
-        val chId = "cap_ch"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            getSystemService(NotificationManager::class.java)
-                .createNotificationChannel(NotificationChannel(chId, "Detection", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+    private var lastNote = ""
+    private fun updateNote(t: String) {
+        if (t == lastNote) return
+        lastNote = t
+        try { getSystemService(NotificationManager::class.java).notify(NOTI_ID, note(t)) } catch (_: Exception) {}
+    }
+
+    private fun note(t: String): Notification {
+        val ch = "ca_ch"
+        if (Build.VERSION.SDK_INT >= 26) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(ch, "Detection", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         }
-        return NotificationCompat.Builder(this, chId)
-            .setContentTitle("Color Assist")
-            .setContentText(text).setOngoing(true)
+        return NotificationCompat.Builder(this, ch)
+            .setContentTitle("Color Assist").setContentText(t).setOngoing(true)
             .setSmallIcon(com.pubgcolorbot.R.drawable.ic_notification)
             .setPriority(NotificationCompat.PRIORITY_LOW).build()
     }
 
-    private fun stopCapture() {
-        log("STOP: $frameCount frames, $hitCount hits")
-        isRunning = false
-        try { virtualDisplay?.release() } catch (_: Exception) {}
-        try { imageReader?.close() } catch (_: Exception) {}
-        try { mediaProjection?.stop() } catch (_: Exception) {}
-        try { captureThread?.quitSafely() } catch (_: Exception) {}
-        virtualDisplay = null; imageReader = null; mediaProjection = null
-        captureHandler = null; captureThread = null
-        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
-        sendBroadcast(Intent(ACTION_STATUS_CHANGE).putExtra(EXTRA_IS_RUNNING, false))
-    }
-
     override fun onBind(intent: Intent?): IBinder? = null
-    override fun onDestroy() { stopCapture(); super.onDestroy() }
+    override fun onDestroy() { stop(); super.onDestroy() }
 
     companion object {
-        const val ACTION_START = "com.pubgcolorbot.action.START_CAPTURE"
-        const val ACTION_STOP = "com.pubgcolorbot.action.STOP_CAPTURE"
-        const val ACTION_TOGGLE = "com.pubgcolorbot.action.TOGGLE_CAPTURE"
-        const val ACTION_STATUS_CHANGE = "com.pubgcolorbot.action.STATUS_CHANGE"
-        const val EXTRA_PROJECTION_CODE = "projection_code"
-        const val EXTRA_PROJECTION_DATA = "projection_data"
-        const val EXTRA_IS_RUNNING = "is_running"
-        private const val NOTIFICATION_ID = 1001
+        const val ACTION_START = "com.pubgcolorbot.action.START"
+        const val ACTION_STOP = "com.pubgcolorbot.action.STOP"
+        const val ACTION_TOGGLE = "com.pubgcolorbot.action.TOGGLE"
+        const val ACTION_STATUS = "com.pubgcolorbot.action.STATUS"
+        const val EXTRA_CODE = "code"
+        const val EXTRA_DATA = "data"
+        const val EXTRA_RUNNING = "running"
+        private const val NOTI_ID = 1001
     }
 }

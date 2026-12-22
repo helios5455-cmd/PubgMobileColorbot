@@ -16,62 +16,63 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import com.pubgcolorbot.MainActivity
 import com.pubgcolorbot.R
+import com.pubgcolorbot.settings.SettingsActivity
 
 /**
- * Floating overlay service that provides a Start/Stop button
- * on top of all apps. Designed for accessibility — large target,
- * clear visual state.
+ * Floating overlay with a popup menu.
+ *
+ * Tap the floating circle → opens a popup with:
+ *   ▶ Start / ⏹ Stop  (toggles color detection)
+ *   ⚙ Settings         (opens settings screen)
+ *   ✕ Close            (hides the popup)
+ *
+ * The circle itself is draggable. The popup follows it.
  */
 class OverlayService : Service() {
 
-    private lateinit var windowManager: WindowManager
-    private var overlayView: View? = null
+    private lateinit var wm: WindowManager
+    private var overlayRoot: View? = null
+    private var params: WindowManager.LayoutParams? = null
+    private var menuOpen = false
     private var isActive = false
 
-    private var params: WindowManager.LayoutParams? = null
-
-    // Touch tracking for dragging the overlay
-    private var initialTouchX = 0f
-    private var initialTouchY = 0f
-    private var initialX = 0f
-    private var initialY = 0f
+    // Touch tracking for drag
+    private var startX = 0f
+    private var startY = 0f
+    private var startParamsX = 0f
+    private var startParamsY = 0f
 
     override fun onCreate() {
         super.onCreate()
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_SHOW -> showOverlay()
-            ACTION_HIDE -> hideOverlay()
-            ACTION_SET_STATE -> {
+            ACTION_SHOW -> show()
+            ACTION_HIDE -> hide()
+            ACTION_SET_ACTIVE -> {
                 isActive = intent.getBooleanExtra(EXTRA_ACTIVE, false)
-                updateButtonAppearance()
+                updateUI()
             }
         }
         return START_STICKY
     }
 
-    private fun showOverlay() {
-        if (overlayView != null) return
+    private fun show() {
+        if (overlayRoot != null) return
 
-        val notification = createNotification()
-        startForeground(NOTIFICATION_ID, notification)
+        startForeground(NOTI_ID, createNotification())
 
-        // Inflate the overlay layout
         val inflater = getSystemService(Context.LAYOUT_INFLATER_SERVICE) as LayoutInflater
-        overlayView = inflater.inflate(R.layout.overlay_button, null)
+        overlayRoot = inflater.inflate(R.layout.overlay_popup, null)
 
-        val toggleButton = overlayView?.findViewById<ImageButton>(R.id.overlay_toggle_button)
-        toggleButton?.setOnClickListener {
-            toggleState()
-        }
-
-        // Set up layout params for the overlay
-        val display = windowManager.defaultDisplay
+        val display = wm.defaultDisplay
         val size = Point()
         display.getSize(size)
 
@@ -88,113 +89,135 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = size.x - 180  // Right side
-            y = size.y / 3    // Middle of screen
+            x = size.x - 160
+            y = size.y / 3
         }
 
-        // Make the overlay draggable
-        overlayView?.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = params?.x?.toFloat() ?: 0f
-                    initialY = params?.y?.toFloat() ?: 0f
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    params?.x = (initialX + (event.rawX - initialTouchX)).toInt()
-                    params?.y = (initialY + (event.rawY - initialTouchY)).toInt()
-                    windowManager.updateViewLayout(overlayView, params)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    // If barely moved, treat as click (handled by onClick)
-                    val dx = event.rawX - initialTouchX
-                    val dy = event.rawY - initialTouchY
-                    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
-                        overlayView?.performClick()
-                    }
-                    true
-                }
-                else -> false
+        // ── The FAB button (always visible) ──
+        overlayRoot?.findViewById<ImageButton>(R.id.btn_fab)?.setOnClickListener {
+            toggleMenu()
+        }
+
+        // Make FAB draggable
+        overlayRoot?.findViewById<ImageButton>(R.id.btn_fab)?.setOnTouchListener { _, event ->
+            handleDrag(event)
+        }
+
+        // ── Popup menu buttons ──
+        overlayRoot?.findViewById<View>(R.id.btn_start_stop)?.setOnClickListener {
+            toggleDetection()
+            closeMenu()
+        }
+
+        overlayRoot?.findViewById<View>(R.id.btn_settings_popup)?.setOnClickListener {
+            closeMenu()
+            val i = Intent(this, SettingsActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            startActivity(i)
         }
 
-        windowManager.addView(overlayView, params)
-        updateButtonAppearance()
+        overlayRoot?.findViewById<View>(R.id.btn_close_popup)?.setOnClickListener {
+            closeMenu()
+        }
+
+        wm.addView(overlayRoot, params)
+        updateUI()
     }
 
-    private fun toggleState() {
-        isActive = !isActive
-        updateButtonAppearance()
+    private fun toggleMenu() {
+        menuOpen = !menuOpen
+        overlayRoot?.findViewById<View>(R.id.popup_menu)?.visibility =
+            if (menuOpen) View.VISIBLE else View.GONE
+    }
 
-        // Notify CaptureService to start/stop
+    private fun closeMenu() {
+        menuOpen = false
+        overlayRoot?.findViewById<View>(R.id.popup_menu)?.visibility = View.GONE
+    }
+
+    private fun toggleDetection() {
+        isActive = !isActive
         val intent = Intent(this, CaptureService::class.java).apply {
             action = CaptureService.ACTION_TOGGLE
         }
         startService(intent)
-
-        // Broadcast state change
+        updateUI()
         sendBroadcast(Intent(ACTION_STATE_CHANGE).putExtra(EXTRA_ACTIVE, isActive))
     }
 
-    private fun updateButtonAppearance() {
-        val button = overlayView?.findViewById<ImageButton>(R.id.overlay_toggle_button) ?: return
+    private fun updateUI() {
+        val fab = overlayRoot?.findViewById<ImageButton>(R.id.btn_fab) ?: return
+        val startStopBtn = overlayRoot?.findViewById<View>(R.id.btn_start_stop) ?: return
+
         if (isActive) {
-            button.setImageResource(android.R.drawable.ic_media_pause)
-            button.setBackgroundResource(R.drawable.overlay_button_active)
-            button.contentDescription = "Stop color detection"
+            fab.setImageResource(android.R.drawable.ic_media_pause)
+            fab.setBackgroundResource(R.drawable.overlay_button_active)
+            startStopBtn.setBackgroundColor(0xFFF44336.toInt())
+            (startStopBtn as? android.widget.Button)?.text = "⏹ Stop"
         } else {
-            button.setImageResource(android.R.drawable.ic_media_play)
-            button.setBackgroundResource(R.drawable.overlay_button_bg)
-            button.contentDescription = "Start color detection"
+            fab.setImageResource(android.R.drawable.ic_media_play)
+            fab.setBackgroundResource(R.drawable.overlay_button_bg)
+            startStopBtn.setBackgroundColor(0xFF4CAF50.toInt())
+            (startStopBtn as? android.widget.Button)?.text = "▶ Start"
         }
     }
 
-    private fun hideOverlay() {
-        overlayView?.let { windowManager.removeView(it) }
-        overlayView = null
-        stopForeground(STOP_FOREGROUND_REMOVE)
+    private fun handleDrag(event: MotionEvent): Boolean {
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                startX = event.rawX
+                startY = event.rawY
+                startParamsX = params?.x?.toFloat() ?: 0f
+                startParamsY = params?.y?.toFloat() ?: 0f
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                params?.x = (startParamsX + (event.rawX - startX)).toInt()
+                params?.y = (startParamsY + (event.rawY - startY)).toInt()
+                wm.updateViewLayout(overlayRoot, params)
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val dx = event.rawX - startX
+                val dy = event.rawY - startY
+                // If barely moved, treat as click
+                if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+                    overlayRoot?.findViewById<ImageButton>(R.id.btn_fab)?.performClick()
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun hide() {
+        overlayRoot?.let { wm.removeView(it) }
+        overlayRoot = null
+        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
     }
 
     private fun createNotification(): Notification {
-        val channelId = "overlay_service_channel"
-        val channelName = "Overlay Service"
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId, channelName, NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Control button for color detection assist"
-                setShowBadge(false)
-            }
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(channel)
+        val ch = "ov_ch"
+        if (Build.VERSION.SDK_INT >= 26) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(ch, "Overlay", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         }
-
-        return NotificationCompat.Builder(this, channelId)
-            .setContentTitle("PUBG Color Assist")
-            .setContentText("Tap the floating button to toggle")
+        return NotificationCompat.Builder(this, ch)
+            .setContentTitle("Color Assist").setContentText("Tap floating circle for menu")
             .setSmallIcon(com.pubgcolorbot.R.drawable.ic_notification)
-            .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+            .setOngoing(true).setPriority(NotificationCompat.PRIORITY_LOW).build()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onDestroy() {
-        hideOverlay()
-        super.onDestroy()
-    }
+    override fun onDestroy() { hide(); super.onDestroy() }
 
     companion object {
-        const val ACTION_SHOW = "com.pubgcolorbot.action.SHOW_OVERLAY"
-        const val ACTION_HIDE = "com.pubgcolorbot.action.HIDE_OVERLAY"
-        const val ACTION_SET_STATE = "com.pubgcolorbot.action.SET_OVERLAY_STATE"
-        const val ACTION_STATE_CHANGE = "com.pubgcolorbot.action.OVERLAY_STATE_CHANGE"
+        const val ACTION_SHOW = "com.pubgcolorbot.ov.SHOW"
+        const val ACTION_HIDE = "com.pubgcolorbot.ov.HIDE"
+        const val ACTION_SET_ACTIVE = "com.pubgcolorbot.ov.SET_ACTIVE"
+        const val ACTION_STATE_CHANGE = "com.pubgcolorbot.ov.STATE_CHANGE"
         const val EXTRA_ACTIVE = "active"
-        private const val NOTIFICATION_ID = 1002
+        private const val NOTI_ID = 1002
     }
 }
