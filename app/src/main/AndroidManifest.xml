@@ -14,14 +14,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ColorAssist">
 
-        <!-- Shizuku provider (required) -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:enabled="true"
-            android:exported="false"
-            android:multiprocess="false" />
-
         <activity
             android:name=".MainActivity"
             android:exported="true"
