@@ -33,7 +33,6 @@ android {
 
     buildFeatures {
         viewBinding = true
-        aidl = true
     }
 }
 
@@ -45,7 +44,6 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.8.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
-    // Shizuku
+    // Shizuku API only (no provider needed for newProcess)
     implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

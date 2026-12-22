@@ -14,14 +14,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ColorAssist">
 
-        <!-- Required for Shizuku Binder communication -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:enabled="true"
-            android:exported="false"
-            android:multiprocess="false" />
-
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -31,23 +23,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <service
-            android:name=".detect.DetectService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-
-        <service
-            android:name=".TouchAccess"
-            android:exported="true"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_config" />
-        </service>
 
     </application>
 </manifest>
