@@ -66,26 +66,19 @@ class CrosshairOverlayService : Service() {
 
         crosshairView = CrosshairView(this, settings)
 
-        // Measure the view so we know its size
-        crosshairView?.let { v ->
-            v.measure(
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-            )
-            viewHalfSize = v.measuredWidth / 2
-        }
+        // The view is sized to contain the scan ring. Calculate its half-size.
+        val viewSize = maxOf(settings.crosshairSize * 3, settings.scanWidth, settings.scanHeight, 80)
+        viewHalfSize = viewSize / 2
 
         val display = windowManager.defaultDisplay
         val size = Point()
         display.getSize(size)
 
-        // Load saved CENTER position
         val savedCenterX = settings.crosshairX
         val savedCenterY = settings.crosshairY
 
         params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            viewSize, viewSize,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else
@@ -97,14 +90,11 @@ class CrosshairOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             if (savedCenterX <= 0 || savedCenterY <= 0) {
-                // First time: center on screen
                 x = size.x / 2 - viewHalfSize
                 y = size.y / 2 - viewHalfSize
-                // Save the CENTER position
                 settings.crosshairX = size.x / 2
                 settings.crosshairY = size.y / 2
             } else {
-                // Saved position is the CENTER, convert to top-left for window placement
                 x = savedCenterX - viewHalfSize
                 y = savedCenterY - viewHalfSize
             }

@@ -2,15 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Permissions required for overlay and screenshot capture -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
-    <uses-permission android:name="android.permission.SYSTEM_OVERLAY_WINDOW"
-        tools:ignore="ProtectedPermissions" />
 
     <application
         android:allowBackup="true"
@@ -21,7 +16,6 @@
         android:theme="@style/Theme.PubgColorbot"
         tools:targetApi="34">
 
-        <!-- Main Activity - Permission requests and settings -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -32,31 +26,29 @@
             </intent-filter>
         </activity>
 
-        <!-- Settings Activity - tweaks and adjustments -->
         <activity
             android:name=".settings.SettingsActivity"
             android:exported="false"
             android:theme="@style/Theme.PubgColorbot" />
 
-        <!-- Overlay service for the floating control button -->
-        <service
-            android:name=".services.OverlayService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-
-        <!-- Capture service that runs color detection -->
+        <!-- Capture service - uses MediaProjection -->
         <service
             android:name=".services.CaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- Crosshair overlay service - visible anchor point -->
+        <!-- Overlay services - NO mediaProjection, just SYSTEM_ALERT_WINDOW -->
+        <service
+            android:name=".services.OverlayService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
         <service
             android:name=".services.CrosshairOverlayService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- Accessibility Service for touch gesture injection -->
+        <!-- Accessibility Service -->
         <service
             android:name=".TouchHelper"
             android:exported="true"
@@ -70,5 +62,4 @@
         </service>
 
     </application>
-
 </manifest>
