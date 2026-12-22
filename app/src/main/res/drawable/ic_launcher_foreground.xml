@@ -4,36 +4,12 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- Accessibility icon - simplified person figure -->
-    <group
-        android:translateX="24"
-        android:translateY="24">
-
-        <!-- Head -->
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M30,15a15,15 0,1 1,-30 0a15,15 0,1 1,30 0z" />
-
-        <!-- Body -->
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M45,60c0,-12 -6.7,-22 -15,-27c-8.3,5 -15,15 -15,27l10,0l3,15l4,0l3,-15l10,0z" />
-
-        <!-- Arms -->
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M5,42l-8,8l4,4l6,-10z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M55,42l8,8l-4,4l-6,-10z" />
-
-        <!-- Crosshair overlay -->
-        <path
-            android:fillColor="#00E5FF"
-            android:pathData="M30,38l0,-6M30,50l0,6M22,44l-6,0M38,44l6,0"
-            android:strokeWidth="2"
-            android:strokeColor="#00E5FF" />
-
+    <group android:translateX="22" android:translateY="22">
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M32,12a20,20 0,1 1,-40 0a20,20 0,1 1,40 0z" />
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M52,58c0,-14 -8,-26 -20,-32c-12,6 -20,18 -20,32l12,0l4,18l8,0l4,-18l12,0z" />
+        <path android:strokeColor="#00E5FF" android:strokeWidth="3"
+            android:pathData="M32,42l0,-8M32,58l0,8M22,50l-8,0M42,50l8,0" />
     </group>
 </vector>
